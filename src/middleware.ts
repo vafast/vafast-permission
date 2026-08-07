@@ -5,7 +5,11 @@ import {
   resolvePermissionConfig,
   stripPathPrefix,
 } from './match.js'
-import { createRoleResolver, toResolver } from './resolve.js'
+import {
+  createCachedResolver,
+  createRoleResolver,
+  toResolver,
+} from './resolve.js'
 import type { RoleGrantsMap } from './roles.js'
 import type {
   PermissionContext,
@@ -198,6 +202,14 @@ export function permission(options: PermissionMiddlewareOptions) {
   })
 }
 
+/** 可选角色解析缓存（默认不启用，角色变更立即生效） */
+export interface PermissionCacheOptions {
+  /** 缓存 key；返回 null 表示本次不缓存 */
+  cacheKey: (req: Request) => string | null
+  /** TTL 毫秒，默认 60_000 */
+  ttlMs?: number
+}
+
 export interface CreatePermissionMiddlewareOptions
   extends Omit<PermissionMiddlewareOptions, 'resolve'> {
   /** 角色 → grants */
@@ -211,6 +223,26 @@ export interface CreatePermissionMiddlewareOptions
     req: Request,
     role: string | null | undefined,
   ) => readonly string[] | undefined | Promise<readonly string[] | undefined>
+  /**
+   * 可选缓存。默认不传 = 不缓存（推荐）。
+   * 高 QPS 需要时可传 `{ cacheKey, ttlMs? }`。
+   */
+  cache?: PermissionCacheOptions
+}
+
+/**
+ * 从 `__locals.userInfo.id` + `__locals.app.id` 生成缓存 key
+ * 供 `cache.cacheKey` 使用
+ */
+export function cacheKeyFromUserAndApp(req: Request): string | null {
+  const locals = (
+    req as unknown as {
+      __locals?: { userInfo?: { id?: string }; app?: { id?: string } }
+    }
+  ).__locals
+  const userId = locals?.userInfo?.id
+  const appId = locals?.app?.id
+  return userId && appId ? `${userId}:${appId}` : null
 }
 
 /**
@@ -224,36 +256,40 @@ export interface CreatePermissionMiddlewareOptions
  *
  * @example
  * ```ts
+ * // 默认不缓存
  * export const orgPermission = createPermissionMiddleware({
  *   pathPrefix: '/billingRestfulApi',
  *   roles: defineRoles({ owner: ['*'], admin: ['*'], member: [] }),
- *   async getRole(req) {
- *     const locals = (req as { __locals?: { userInfo?: { id: string }; app?: { id: string } } }).__locals
- *     if (!locals?.userInfo?.id || !locals?.app?.id) return null
- *     const { role } = await getOrgRole(locals.userInfo.id, locals.app.id)
- *     return role
- *   },
+ *   async getRole(req) { ... },
  * })
  *
- * defineRoute({
- *   path: '/refund',
- *   middleware: [authWithApp, orgPermission],
- *   children: [
- *     defineRoute({ method: 'POST', path: '/approve', permission: true, handler: ... }),
- *   ],
+ * // 需要时开启缓存
+ * createPermissionMiddleware({
+ *   ...,
+ *   cache: { cacheKey: cacheKeyFromUserAndApp, ttlMs: 60_000 },
  * })
  * ```
  */
 export function createPermissionMiddleware(
   options: CreatePermissionMiddlewareOptions,
 ) {
-  const { roles, getRole, getExtraGrants, ...rest } = options
+  const { roles, getRole, getExtraGrants, cache, ...rest } = options
+
+  let resolve = createRoleResolver({
+    roles,
+    getRole,
+    getExtraGrants,
+  })
+
+  if (cache) {
+    resolve = createCachedResolver(resolve, {
+      cacheKey: cache.cacheKey,
+      ttlMs: cache.ttlMs,
+    })
+  }
+
   return permission({
     ...rest,
-    resolve: createRoleResolver({
-      roles,
-      getRole,
-      getExtraGrants,
-    }),
+    resolve,
   })
 }

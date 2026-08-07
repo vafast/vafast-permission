@@ -183,7 +183,8 @@ const tree = buildPermissionTree([
 
 | 导出 | 说明 |
 |------|------|
-| `createPermissionMiddleware({ roles, getRole, pathPrefix? })` | **推荐**：一步创建全局中间件 |
+| `createPermissionMiddleware({ roles, getRole, pathPrefix?, cache? })` | **推荐**：一步创建；`cache` 可选，默认不缓存 |
+| `cacheKeyFromUserAndApp` | 常用 cacheKey：`userId:appId` |
 | `permission(options)` | 底层全局中间件（自带 resolve 时用） |
 | `requirePermission(req, options)` | 路由级中间件（显式 key） |
 | `defineRoles` / `resolveRoleGrants` / `mergeGrants` | 角色权限包 |

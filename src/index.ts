@@ -54,9 +54,11 @@ export {
   requirePermission,
   permission,
   createPermissionMiddleware,
+  cacheKeyFromUserAndApp,
   type RequirePermissionOptions,
   type PermissionMiddlewareOptions,
   type CreatePermissionMiddlewareOptions,
+  type PermissionCacheOptions,
 } from './middleware.js'
 
 export {
