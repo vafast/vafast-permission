@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { requirePermission, permission } from '../src/middleware'
+import {
+  requirePermission,
+  permission,
+  createPermissionMiddleware,
+} from '../src/middleware'
 import { createStaticResolver } from '../src/resolve'
 import { defineRoles } from '../src/roles'
 import { createLocalsResolver } from '../src/resolve'
@@ -167,5 +171,50 @@ describe('permission() 全局中间件', () => {
     const next = vi.fn().mockResolvedValue(new Response('ok'))
     await mw(req(), next)
     expect(next).toHaveBeenCalled()
+  })
+})
+
+describe('createPermissionMiddleware', () => {
+  beforeEach(() => {
+    getRoute.mockReset()
+  })
+
+  it('角色表 + getRole 一步挂载', async () => {
+    getRoute.mockReturnValue({
+      method: 'POST',
+      path: '/billingRestfulApi/refund/approve',
+      permission: true,
+    })
+
+    const mw = createPermissionMiddleware({
+      pathPrefix: '/billingRestfulApi',
+      roles: defineRoles({
+        owner: ['*'],
+        admin: ['refund.*'],
+        member: [],
+      }),
+      getRole: async (request) => request.headers.get('x-role'),
+    })
+
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    const allowed = await mw(
+      req('http://localhost/billingRestfulApi/refund/approve', undefined),
+      next,
+    )
+    // 无 x-role → 401
+    expect(allowed.status).toBe(401)
+
+    const reqAdmin = new Request('http://localhost/billingRestfulApi/refund/approve', {
+      method: 'POST',
+      headers: { 'x-role': 'admin' },
+    })
+    await mw(reqAdmin, next)
+    expect(next).toHaveBeenCalledWith({
+      permission: {
+        grants: ['refund.*'],
+        role: 'admin',
+        required: 'refund.approve',
+      },
+    })
   })
 })

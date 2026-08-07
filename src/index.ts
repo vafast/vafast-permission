@@ -53,8 +53,10 @@ export {
 export {
   requirePermission,
   permission,
+  createPermissionMiddleware,
   type RequirePermissionOptions,
   type PermissionMiddlewareOptions,
+  type CreatePermissionMiddlewareOptions,
 } from './middleware.js'
 
 export {

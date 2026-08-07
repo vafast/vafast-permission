@@ -1,24 +1,29 @@
 /**
- * @vafast/permission 最小示例（permission: true 路径推导）
+ * @vafast/permission 推荐写法：createPermissionMiddleware（挂在「认证」之后）
  */
-import { Server, defineRoute, defineRoutes, serve } from 'vafast'
+import { Server, defineRoute, defineRoutes, defineMiddleware, serve } from 'vafast'
 import {
-  permission,
+  createPermissionMiddleware,
   defineRoles,
-  createRoleResolver,
   getPermissionCatalog,
 } from '../src/index.ts'
 
-const roles = defineRoles({
-  owner: ['*'],
-  admin: ['billing.*', 'users.*'],
-  finance: ['billing.points.*', 'billing.orders.*'],
-  member: ['billing.points.read'],
+/** 示例用假认证：生产环境换成 authWithApp */
+const fakeAuth = defineMiddleware(async (_req, next) => {
+  return next({
+    userInfo: { id: 'u1', appId: 'a1' },
+    app: { id: 'a1', name: 'demo', status: 'active' },
+  })
 })
 
-const resolve = createRoleResolver({
+const orgPermission = createPermissionMiddleware({
+  roles: defineRoles({
+    owner: ['*'],
+    admin: ['billing.*', 'users.*'],
+    finance: ['billing.points.*', 'billing.orders.*'],
+    member: ['billing.points.read'],
+  }),
   getRole: (req) => req.headers.get('x-role'),
-  roles,
 })
 
 const routes = defineRoutes([
@@ -29,42 +34,37 @@ const routes = defineRoutes([
     handler: () => ({ ok: true }),
   }),
   defineRoute({
-    method: 'GET',
-    path: '/billing/points/read',
-    name: '积分余额',
-    // → billing.points.read
-    permission: true,
-    handler: () => ({ balance: 100 }),
-  }),
-  defineRoute({
-    method: 'POST',
-    path: '/billing/points/adjust',
-    name: '调整积分',
-    // → billing.points.adjust
-    permission: true,
-    handler: () => ({ adjusted: true }),
-  }),
-  defineRoute({
-    method: 'POST',
-    path: '/users/invite',
-    name: '邀请成员',
-    permission: true,
-    handler: () => ({ invited: true }),
-  }),
-  defineRoute({
-    method: 'GET',
-    path: '/admin/permissions',
-    name: '权限目录',
-    // 显式覆盖：路径是 /admin/permissions，对外仍想用 users.invite 同类管理权
-    permission: { key: 'users.invite' },
-    handler: () => getPermissionCatalog(),
+    path: '/api',
+    middleware: [fakeAuth, orgPermission],
+    children: [
+      defineRoute({
+        method: 'GET',
+        path: '/billing/points/read',
+        name: '积分余额',
+        permission: true,
+        handler: () => ({ balance: 100 }),
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/billing/points/adjust',
+        name: '调整积分',
+        permission: true,
+        handler: () => ({ adjusted: true }),
+      }),
+      defineRoute({
+        method: 'GET',
+        path: '/admin/permissions',
+        name: '权限目录',
+        permission: { key: 'users.invite' },
+        handler: () => getPermissionCatalog(),
+      }),
+    ],
   }),
 ])
 
 const server = new Server(routes)
-server.use(permission({ resolve }))
 
 const port = Number(process.env.PORT || 3456)
 serve({ fetch: server.fetch, port })
 console.log(`permission example on http://localhost:${port}`)
-console.log('Try: curl -H "x-role: finance" http://localhost:3456/billing/points/read')
+console.log('Try: curl -H "x-role: finance" http://localhost:3456/api/billing/points/read')

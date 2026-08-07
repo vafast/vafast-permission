@@ -64,41 +64,46 @@ npm install @vafast/permission
 
 ## 快速开始
 
+业务侧封装一次，挂在**认证之后**的路由组上：
+
 ```typescript
 import { Server, defineRoute, defineRoutes, serve } from 'vafast'
 import {
-  permission,
+  createPermissionMiddleware,
   defineRoles,
-  createRoleResolver,
 } from '@vafast/permission'
 
-const roles = defineRoles({
-  owner: ['*'],
-  admin: ['billing.*', 'users.*'],
-  finance: ['billing.points.*'],
-  member: ['billing.points.read'],
-})
-
-const resolve = createRoleResolver({
-  getRole: (req) => req.headers.get('x-role'),
-  roles,
+export const orgPermission = createPermissionMiddleware({
+  pathPrefix: '/billingRestfulApi', // 与 webhook 一样，有统一前缀才写
+  roles: defineRoles({
+    owner: ['*'],
+    admin: ['billing.*', 'users.*'],
+    finance: ['billing.points.*'],
+    member: ['billing.points.read'],
+  }),
+  getRole: (req) => req.headers.get('x-role'), // 业务里改成查 auth
 })
 
 const routes = defineRoutes([
   defineRoute({
-    method: 'POST',
-    path: '/billing/points/adjust',
-    name: '调整积分',
-    permission: true, // → billing.points.adjust
-    handler: () => ({ ok: true }),
+    path: '/billingRestfulApi',
+    middleware: [/* authWithApp, */ orgPermission],
+    children: [
+      defineRoute({
+        method: 'POST',
+        path: '/billing/points/adjust',
+        permission: true, // → billing.points.adjust
+        handler: () => ({ ok: true }),
+      }),
+    ],
   }),
 ])
 
 const server = new Server(routes)
-server.use(permission({ resolve }))
-// 若路由带统一前缀：permission({ resolve, pathPrefix: '/restfulApi' })
 serve({ fetch: server.fetch, port: 3000 })
 ```
+
+> 不要 `server.use(orgPermission)`（会早于路由 auth）。webhook 可以 `server.use`，因为它在 `next()` 后发事件。
 
 ## 用法
 
@@ -178,7 +183,8 @@ const tree = buildPermissionTree([
 
 | 导出 | 说明 |
 |------|------|
-| `permission(options)` | 全局中间件，读路由 `permission`；支持 `pathPrefix` |
+| `createPermissionMiddleware({ roles, getRole, pathPrefix? })` | **推荐**：一步创建全局中间件 |
+| `permission(options)` | 底层全局中间件（自带 resolve 时用） |
 | `requirePermission(req, options)` | 路由级中间件（显式 key） |
 | `defineRoles` / `resolveRoleGrants` / `mergeGrants` | 角色权限包 |
 | `createStaticResolver` / `createRoleResolver` / `createLocalsResolver` | 解析器工厂 |

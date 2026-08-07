@@ -5,7 +5,8 @@ import {
   resolvePermissionConfig,
   stripPathPrefix,
 } from './match.js'
-import { toResolver } from './resolve.js'
+import { createRoleResolver, toResolver } from './resolve.js'
+import type { RoleGrantsMap } from './roles.js'
 import type {
   PermissionContext,
   PermissionDeniedInfo,
@@ -194,5 +195,65 @@ export function permission(options: PermissionMiddlewareOptions) {
         required: requirement,
       },
     })
+  })
+}
+
+export interface CreatePermissionMiddlewareOptions
+  extends Omit<PermissionMiddlewareOptions, 'resolve'> {
+  /** 角色 → grants */
+  roles: RoleGrantsMap
+  /** 从请求解析角色（无角色返回 null → 401） */
+  getRole: (
+    req: Request,
+  ) => string | null | undefined | Promise<string | null | undefined>
+  /** 额外 grants（可选） */
+  getExtraGrants?: (
+    req: Request,
+    role: string | null | undefined,
+  ) => readonly string[] | undefined | Promise<readonly string[] | undefined>
+}
+
+/**
+ * 一步创建权限中间件（推荐业务封装用这个）
+ *
+ * 必须挂在**认证之后**（路由组）：
+ * `middleware: [authWithApp, orgPermission]`
+ *
+ * 不要 `server.use(orgPermission)`：全局中间件早于路由 auth，读不到 userInfo/app。
+ * （webhook 可以 server.use，因为它在 next() 之后触发；permission 必须在 handler 前拦截。）
+ *
+ * @example
+ * ```ts
+ * export const orgPermission = createPermissionMiddleware({
+ *   pathPrefix: '/billingRestfulApi',
+ *   roles: defineRoles({ owner: ['*'], admin: ['*'], member: [] }),
+ *   async getRole(req) {
+ *     const locals = (req as { __locals?: { userInfo?: { id: string }; app?: { id: string } } }).__locals
+ *     if (!locals?.userInfo?.id || !locals?.app?.id) return null
+ *     const { role } = await getOrgRole(locals.userInfo.id, locals.app.id)
+ *     return role
+ *   },
+ * })
+ *
+ * defineRoute({
+ *   path: '/refund',
+ *   middleware: [authWithApp, orgPermission],
+ *   children: [
+ *     defineRoute({ method: 'POST', path: '/approve', permission: true, handler: ... }),
+ *   ],
+ * })
+ * ```
+ */
+export function createPermissionMiddleware(
+  options: CreatePermissionMiddlewareOptions,
+) {
+  const { roles, getRole, getExtraGrants, ...rest } = options
+  return permission({
+    ...rest,
+    resolve: createRoleResolver({
+      roles,
+      getRole,
+      getExtraGrants,
+    }),
   })
 }
