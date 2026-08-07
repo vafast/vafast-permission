@@ -1,0 +1,185 @@
+# @vafast/permission
+
+声明式权限中间件：在路由上声明 permission key，通过**可插拔 Resolver** 解析当前主体的 grants，再做通配匹配。
+
+设计对齐 [`@vafast/webhook`](https://github.com/vafast/vafast-webhook)：路由扩展 + 中间件 + 目录查询。与具体「组织 / 租户」模型解耦，第三方可用 JWT claims、静态角色表或自有 DB。
+
+完整文档：[Permission](https://vafast.dev/middleware/permission)
+
+## 先搞清几个概念
+
+### Permission key
+
+点分字符串，建议 `{domain}.{module}.{action}`：
+
+| key | 含义 |
+|-----|------|
+| `billing.points.adjust` | 精确权限 |
+| `billing.points.*` | 积分模块下全部 |
+| `billing.*` | billing 域下全部 |
+| `*` | 全部权限 |
+
+**Grant 侧**可带通配；**路由需求**通常写精确 key（也可 `anyOf` / `allOf`）。
+
+### Resolver（类似 webhook 的 storage）
+
+中间件不关心角色从哪来，只调用：
+
+```ts
+resolve(req) → { grants, role? } | null
+```
+
+- `null` → **401**（未认证 / 无法解析主体）
+- 有主体但 grants 不满足 → **403**
+
+### 两种挂法
+
+| API | 场景 |
+|-----|------|
+| `permission({ resolve })` + 路由字段 `permission` | 全局，像 webhook |
+| `requirePermission('a.b', { resolve })` | 单路由显式声明 |
+
+## 安装
+
+```bash
+npm install @vafast/permission
+```
+
+## 快速开始
+
+```typescript
+import { Server, defineRoute, defineRoutes, serve } from 'vafast'
+import {
+  permission,
+  defineRoles,
+  createRoleResolver,
+} from '@vafast/permission'
+
+const roles = defineRoles({
+  owner: ['*'],
+  admin: ['billing.*', 'users.*'],
+  finance: ['billing.points.*'],
+  member: ['billing.points.read'],
+})
+
+const resolve = createRoleResolver({
+  getRole: (req) => req.headers.get('x-role'),
+  roles,
+})
+
+const routes = defineRoutes([
+  defineRoute({
+    method: 'POST',
+    path: '/billing/points/adjust',
+    name: '调整积分',
+    permission: 'billing.points.adjust',
+    handler: () => ({ ok: true }),
+  }),
+])
+
+const server = new Server(routes)
+server.use(permission({ resolve }))
+serve({ fetch: server.fetch, port: 3000 })
+```
+
+## 用法
+
+### 路由字段
+
+```typescript
+permission: 'billing.points.adjust'
+permission: { anyOf: ['billing.points.adjust', 'billing.points.batchAdjust'] }
+permission: { allOf: ['billing.orders.read', 'billing.orders.refund'] }
+```
+
+### 与 @vafast/auth-middleware 组合
+
+```typescript
+import { authWithApp } from '@vafast/auth-middleware'
+import {
+  requirePermission,
+  createLocalsResolver,
+  defineRoles,
+  createCachedResolver,
+} from '@vafast/permission'
+
+const roles = defineRoles({
+  owner: ['*'],
+  admin: ['billing.*'],
+  member: ['billing.points.read'],
+})
+
+// 业务侧先把 orgRole 写入 locals，或在 mapLocals 里调自己的 auth API
+const resolve = createCachedResolver(
+  createLocalsResolver({
+    getRole: (locals) => locals.orgRole as string | undefined,
+    roles,
+  }),
+  {
+    cacheKey: (req) => {
+      const locals = (req as unknown as { __locals?: { userInfo?: { id?: string }; app?: { id?: string } } }).__locals
+      const uid = locals?.userInfo?.id
+      const appId = locals?.app?.id
+      return uid && appId ? `${uid}:${appId}` : null
+    },
+    ttlMs: 60_000,
+  },
+)
+
+defineRoute({
+  method: 'POST',
+  path: '/points/adjust',
+  middleware: [
+    authWithApp,
+    // 此处应先有一步写入 orgRole；亦可用 createRoleResolver 直接打 auth-server
+    requirePermission('billing.points.adjust', { resolve }),
+  ],
+  handler: () => ({ ok: true }),
+})
+```
+
+### 管理端级联目录
+
+```typescript
+import { getPermissionCatalog, buildPermissionTree } from '@vafast/permission'
+
+// 从已注册路由收集
+const catalog = getPermissionCatalog()
+
+// 或纯 key 列表
+const tree = buildPermissionTree([
+  'billing.points.adjust',
+  'billing.points.read',
+  'users.invite',
+])
+```
+
+## API
+
+| 导出 | 说明 |
+|------|------|
+| `permission(options)` | 全局中间件，读路由 `permission` |
+| `requirePermission(req, options)` | 路由级中间件 |
+| `defineRoles` / `resolveRoleGrants` / `mergeGrants` | 角色权限包 |
+| `createStaticResolver` / `createRoleResolver` / `createLocalsResolver` | 解析器工厂 |
+| `createCachedResolver` / `withResolverCache` | 缓存包装 |
+| `matchPermission` / `hasPermission` / `checkRequirement` | 纯函数匹配 |
+| `getPermissionCatalog` / `buildPermissionTree` | 目录 / 级联树 |
+| `PermissionRouteExtensions` | `withContext` 类型扩展 |
+
+## 注意事项
+
+- 本包做**授权**，不做登录；请先挂认证中间件。
+- 通配只支持 grant 侧的 `*` 与 `prefix.*`（与 webhook 订阅通配一致）。
+- 全局 `permission()` 依赖 Server 初始化后的 RouteRegistry；未就绪时放行。
+- 不绑定任何云厂商或 Ones 组织模型；组织角色只是 Resolver 的一种实现。
+
+## 相关链接
+
+- [文档站点 · Permission](https://vafast.dev/middleware/permission)
+- [@vafast/auth-middleware](https://github.com/vafast/vafast-auth-middleware)
+- [@vafast/webhook](https://github.com/vafast/vafast-webhook)
+
+## License
+
+MIT

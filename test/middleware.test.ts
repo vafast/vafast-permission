@@ -1,0 +1,150 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { requirePermission, permission } from '../src/middleware'
+import { createStaticResolver } from '../src/resolve'
+import { defineRoles } from '../src/roles'
+import { createLocalsResolver } from '../src/resolve'
+
+const getRoute = vi.fn()
+
+vi.mock('vafast', () => ({
+  defineMiddleware: vi.fn((fn) => fn),
+  getRoute: (...args: unknown[]) => getRoute(...args),
+}))
+
+function req(url = 'http://localhost/points/adjust', locals?: Record<string, unknown>) {
+  const request = new Request(url, { method: 'POST' })
+  if (locals) {
+    ;(request as unknown as { __locals: Record<string, unknown> }).__locals = locals
+  }
+  return request
+}
+
+describe('requirePermission', () => {
+  it('放行并注入 permission 上下文', async () => {
+    const mw = requirePermission('billing.points.adjust', {
+      resolve: createStaticResolver({
+        grants: ['billing.*'],
+        role: 'admin',
+      }),
+    })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    const res = await mw(req(), next)
+    expect(res).toBeInstanceOf(Response)
+    expect(next).toHaveBeenCalledWith({
+      permission: {
+        grants: ['billing.*'],
+        role: 'admin',
+        required: 'billing.points.adjust',
+      },
+    })
+  })
+
+  it('无主体 → 401', async () => {
+    const mw = requirePermission('billing.points.adjust', {
+      resolve: () => null,
+    })
+    const res = await mw(req(), vi.fn())
+    expect(res.status).toBe(401)
+    const body = await res.json()
+    expect(body.message).toBe('请先登录')
+    expect(body.required).toBe('billing.points.adjust')
+  })
+
+  it('权限不足 → 403', async () => {
+    const mw = requirePermission('billing.points.adjust', {
+      resolve: createStaticResolver({ grants: ['billing.points.read'], role: 'member' }),
+    })
+    const res = await mw(req(), vi.fn())
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.currentRole).toBe('member')
+    expect(body.mode).toBe('single')
+  })
+
+  it('支持 anyOf', async () => {
+    const mw = requirePermission(
+      { anyOf: ['billing.points.adjust', 'billing.points.batchAdjust'] },
+      {
+        resolve: createStaticResolver({ grants: ['billing.points.batchAdjust'] }),
+      },
+    )
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req(), next)
+    expect(next).toHaveBeenCalled()
+  })
+
+  it('自定义 onDenied', async () => {
+    const mw = requirePermission('a.b', {
+      resolve: () => null,
+      onDenied: () => Response.json({ err: 'custom' }, { status: 418 }),
+    })
+    const res = await mw(req(), vi.fn())
+    expect(res.status).toBe(418)
+  })
+
+  it('配合 locals + 角色表（租户场景）', async () => {
+    const roles = defineRoles({
+      owner: ['*'],
+      admin: ['billing.*'],
+      member: ['billing.points.read'],
+    })
+    const mw = requirePermission('billing.points.adjust', {
+      resolve: createLocalsResolver({
+        getRole: (locals) => locals.orgRole as string | undefined,
+        roles,
+      }),
+    })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req('http://localhost/x', { orgRole: 'admin' }), next)
+    expect(next).toHaveBeenCalled()
+
+    const denied = await mw(req('http://localhost/x', { orgRole: 'member' }), vi.fn())
+    expect(denied.status).toBe(403)
+  })
+})
+
+describe('permission() 全局中间件', () => {
+  beforeEach(() => {
+    getRoute.mockReset()
+  })
+
+  it('无 permission 声明则放行', async () => {
+    getRoute.mockReturnValue({ method: 'POST', path: '/health' })
+    const mw = permission({
+      resolve: () => null,
+    })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req('http://localhost/health'), next)
+    expect(next).toHaveBeenCalledWith()
+  })
+
+  it('有声明时校验', async () => {
+    getRoute.mockReturnValue({
+      method: 'POST',
+      path: '/points/adjust',
+      permission: 'billing.points.adjust',
+    })
+    const mw = permission({
+      resolve: createStaticResolver({ grants: ['billing.*'], role: 'admin' }),
+    })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req(), next)
+    expect(next).toHaveBeenCalledWith({
+      permission: {
+        grants: ['billing.*'],
+        role: 'admin',
+        required: 'billing.points.adjust',
+      },
+    })
+  })
+
+  it('registry 未就绪时放行', async () => {
+    getRoute.mockImplementation(() => {
+      throw new Error('RouteRegistry not initialized')
+    })
+    const mw = permission({ resolve: () => null })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req(), next)
+    expect(next).toHaveBeenCalled()
+  })
+})

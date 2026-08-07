@@ -1,0 +1,57 @@
+{
+  "name": "@vafast/permission",
+  "version": "0.1.0",
+  "description": "Declarative permission middleware for Vafast - route-level RBAC with pluggable resolvers",
+  "type": "module",
+  "author": {
+    "name": "vafast",
+    "url": "https://github.com/vafast"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vafast/vafast-permission"
+  },
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "bugs": "https://github.com/vafast/vafast-permission/issues",
+  "homepage": "https://github.com/vafast/vafast-permission",
+  "keywords": [
+    "vafast",
+    "permission",
+    "rbac",
+    "authorization",
+    "middleware",
+    "typescript"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "npx tsx watch example/index.ts",
+    "test": "npx vitest run",
+    "release": "npm run build && npm run test && npx bumpp && npm publish --access=public",
+    "prepublishOnly": "npm run build"
+  },
+  "license": "MIT",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsdown": "^0.19.0-beta.4",
+    "typescript": "^5.4.5",
+    "vafast": "file:../vafast",
+    "vitest": "^4.0.16"
+  },
+  "peerDependencies": {
+    "vafast": "<2.0.0"
+  }
+}
