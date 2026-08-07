@@ -205,11 +205,18 @@ export interface CreatePermissionMiddlewareOptions
   extends Omit<PermissionMiddlewareOptions, 'resolve'> {
   /** 角色 → grants */
   roles: RoleGrantsMap
-  /** 从请求解析角色（无角色返回 null → 401） */
+  /**
+   * 从请求解析角色。
+   * 无认证上下文时返回 null；若同时无 getExtraGrants → 401。
+   * 无组织角色但有平台等额外权限时，可返回 null，由 getExtraGrants 补 grants。
+   */
   getRole: (
     req: Request,
   ) => string | null | undefined | Promise<string | null | undefined>
-  /** 额外 grants（可选） */
+  /**
+   * 额外 grants（与角色表并集）。
+   * 典型：平台/应用权限串，与组织角色做 OR。
+   */
   getExtraGrants?: (
     req: Request,
     role: string | null | undefined,

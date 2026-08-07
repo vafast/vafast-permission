@@ -73,13 +73,20 @@ export function createRoleResolver(
   return {
     async resolve(req) {
       const role = await getRole(req)
-      if (!role) return null
+      const extra = getExtraGrants
+        ? await getExtraGrants(req, role)
+        : undefined
       const base = resolveRoleGrants(role, roles)
-      const extra = getExtraGrants ? await getExtraGrants(req, role) : undefined
+      const grants = mergeGrants(base, extra)
       const meta = getMeta ? await getMeta(req, role) : undefined
+
+      // 无角色且无额外 grants → 无主体（401）
+      // 无组织角色但有 getExtraGrants（如平台权限）→ 仍可授权
+      if (!role && grants.length === 0) return null
+
       return {
-        role,
-        grants: mergeGrants(base, extra),
+        role: role ?? undefined,
+        grants,
         meta,
       }
     },

@@ -59,12 +59,25 @@ describe('createRoleResolver', () => {
     })
   })
 
-  it('无角色返回 null', async () => {
+  it('无角色且无额外 grants → null', async () => {
     const r = createRoleResolver({
       getRole: () => null,
       roles,
     })
     await expect(r.resolve(req())).resolves.toBeNull()
+  })
+
+  it('无角色但有 getExtraGrants → 仍可解析主体', async () => {
+    const r = createRoleResolver({
+      getRole: () => null,
+      roles,
+      getExtraGrants: () => ['platform_resource_access:manage'],
+    })
+    await expect(r.resolve(req())).resolves.toEqual({
+      role: undefined,
+      grants: ['platform_resource_access:manage'],
+      meta: undefined,
+    })
   })
 })
 

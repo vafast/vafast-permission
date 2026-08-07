@@ -22,11 +22,16 @@ Grant 侧可带通配：`*`、`billing.*`、`billing.points.*`。
 ### 角色 → grants → 比对
 
 ```text
-认证（authWithApp）→ getRole 得到角色 → roles 表展开 grants → 与路由 permission 匹配
+认证（authWithApp）
+  → getRole → 角色表 grants
+  → getExtraGrants（可选，平台/应用权限）并集
+  → 与路由 permission 匹配
 ```
 
-- 无主体 → **401**
-- grants 不够 → **403**
+- 无角色且无额外 grants → **401**
+- 有主体但 grants 不够 → **403**
+
+复合场景（组织 admin **或** 平台权限）用 `getExtraGrants`；条件字段校验（如仅 `all_apps`）放 handler，复用同一套 grants 判断。
 
 ### 挂载位置（和 webhook 不同）
 
