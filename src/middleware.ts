@@ -105,7 +105,7 @@ async function authorize(
 }
 
 /**
- * 路由级权限中间件：显式声明需求
+ * 路由级权限中间件：显式声明需求（多数情况用 createPermissionMiddleware + permission: true）
  *
  * @example
  * ```ts
@@ -145,21 +145,12 @@ export interface PermissionMiddlewareOptions extends RequirePermissionOptions {
 }
 
 /**
- * 全局权限中间件：读取路由上的 `permission` 声明
+ * 读取路由 `permission` 声明并校验（底层 API）
+ *
+ * 推荐业务用 {@link createPermissionMiddleware}，并挂在认证之后：
+ * `middleware: [authWithApp, orgPermission]`。
  *
  * 未声明则放行。`permission: true` 时从路径自动生成 key。
- *
- * @example
- * ```ts
- * server.use(permission({ resolve, pathPrefix: '/restfulApi' }))
- *
- * defineRoute({
- *   method: 'POST',
- *   path: '/restfulApi/billing/points/adjust',
- *   permission: true, // → billing.points.adjust
- *   handler: ...
- * })
- * ```
  */
 export function permission(options: PermissionMiddlewareOptions) {
   const pathPrefix = options.pathPrefix ?? ''

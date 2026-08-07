@@ -1,8 +1,8 @@
 # @vafast/permission
 
-声明式权限中间件：在路由上声明 permission key，通过**可插拔 Resolver** 解析当前主体的 grants，再做通配匹配。
+声明式权限中间件：路由写 `permission: true`（或显式 key），业务封装一次 `createPermissionMiddleware`，挂在**认证之后**做 RBAC。
 
-设计对齐 [`@vafast/webhook`](https://github.com/vafast/vafast-webhook)：路由扩展 + 中间件 + 目录查询。与具体「组织 / 租户」模型解耦，第三方可用 JWT claims、静态角色表或自有 DB。
+设计对齐 [`@vafast/webhook`](https://github.com/vafast/vafast-webhook)：路由扩展 + 路径推导 key + 目录查询。与具体「组织 / 租户」模型解耦。
 
 完整文档：[Permission](https://vafast.dev/middleware/permission)
 
@@ -10,51 +10,32 @@
 
 ### Permission key
 
-点分字符串，建议 `{domain}.{module}.{action}`：
-
-| key | 含义 |
-|-----|------|
-| `billing.points.adjust` | 精确权限 |
-| `billing.points.*` | 积分模块下全部 |
-| `billing.*` | billing 域下全部 |
-| `*` | 全部权限 |
-
-**Grant 侧**可带通配；**路由需求**通常写精确 key（也可 `anyOf` / `allOf`）。
-
-### Resolver（类似 webhook 的 storage）
-
-中间件不关心角色从哪来，只调用：
-
-```ts
-resolve(req) → { grants, role? } | null
-```
-
-- `null` → **401**（未认证 / 无法解析主体）
-- 有主体但 grants 不满足 → **403**
-
-### 两种挂法
-
-| API | 场景 |
-|-----|------|
-| `permission({ resolve })` + 路由字段 `permission` | 全局，像 webhook |
-| `requirePermission('a.b', { resolve })` | 单路由显式声明 |
-
-### 与 webhook 对齐：`permission: true`
-
-默认**从路径推导** key（规则同 webhook eventKey）：
+点分字符串，建议 `{domain}.{module}.{action}`。默认**从路径推导**（同 webhook eventKey）：
 
 | 路径 | pathPrefix | 自动 key |
 |------|------------|----------|
 | `/billing/points/adjust` | （无） | `billing.points.adjust` |
 | `/restfulApi/auth/signIn` | `/restfulApi` | `auth.signIn` |
 
-```typescript
-permission: true                    // 推荐：跟路径走
-permission: {}                      // 同 true
-permission: 'billing.points.adjust' // 显式（改路径也不想动角色表时）
-permission: { key: '...' }          // 同上
-permission: { anyOf: ['a', 'b'] }   // 组合仍手写
+Grant 侧可带通配：`*`、`billing.*`、`billing.points.*`。
+
+### 角色 → grants → 比对
+
+```text
+认证（authWithApp）→ getRole 得到角色 → roles 表展开 grants → 与路由 permission 匹配
 ```
+
+- 无主体 → **401**
+- grants 不够 → **403**
+
+### 挂载位置（和 webhook 不同）
+
+| | Webhook | Permission |
+|--|---------|------------|
+| 时机 | `next()` **之后**发事件 | handler **之前**拦截 |
+| 挂法 | 可以 `server.use` | **必须**在认证后：`middleware: [authWithApp, orgPermission]` |
+
+不要 `server.use(orgPermission)`：全局中间件早于路由 auth，读不到 `userInfo` / `app`。
 
 ## 安装
 
@@ -62,38 +43,53 @@ permission: { anyOf: ['a', 'b'] }   // 组合仍手写
 npm install @vafast/permission
 ```
 
-## 快速开始
-
-业务侧封装一次，挂在**认证之后**的路由组上：
+## 快速开始（推荐写法）
 
 ```typescript
 import { Server, defineRoute, defineRoutes, serve } from 'vafast'
+import { authWithApp } from '@vafast/auth-middleware'
 import {
   createPermissionMiddleware,
   defineRoles,
+  cacheKeyFromUserAndApp,
 } from '@vafast/permission'
 
 export const orgPermission = createPermissionMiddleware({
-  pathPrefix: '/billingRestfulApi', // 与 webhook 一样，有统一前缀才写
+  pathPrefix: '/billingRestfulApi', // 有统一 API 前缀才写，对齐 webhook
   roles: defineRoles({
     owner: ['*'],
     admin: ['billing.*', 'users.*'],
     finance: ['billing.points.*'],
     member: ['billing.points.read'],
   }),
-  getRole: (req) => req.headers.get('x-role'), // 业务里改成查 auth
+  async getRole(req) {
+    const locals = (req as {
+      __locals?: { userInfo?: { id: string }; app?: { id: string } }
+    }).__locals
+    if (!locals?.userInfo?.id || !locals?.app?.id) return null
+    // 业务里调 auth / 用户中心
+    return await getOrgRole(locals.userInfo.id, locals.app.id).then((r) => r.role)
+  },
+  // 默认不缓存（角色变更立即生效）。需要时可开：
+  // cache: { cacheKey: cacheKeyFromUserAndApp, ttlMs: 60_000 },
 })
 
 const routes = defineRoutes([
   defineRoute({
     path: '/billingRestfulApi',
-    middleware: [/* authWithApp, */ orgPermission],
+    middleware: [authWithApp, orgPermission],
     children: [
       defineRoute({
         method: 'POST',
         path: '/billing/points/adjust',
         permission: true, // → billing.points.adjust
         handler: () => ({ ok: true }),
+      }),
+      defineRoute({
+        method: 'GET',
+        path: '/billing/points/read',
+        // 未声明 permission → 只认证，不校验组织权限
+        handler: () => ({ balance: 100 }),
       }),
     ],
   }),
@@ -103,75 +99,40 @@ const server = new Server(routes)
 serve({ fetch: server.fetch, port: 3000 })
 ```
 
-> 不要 `server.use(orgPermission)`（会早于路由 auth）。webhook 可以 `server.use`，因为它在 `next()` 后发事件。
-
 ## 用法
 
 ### 路由字段
 
 ```typescript
-permission: true
-permission: 'billing.points.adjust'
+permission: true                      // 推荐：路径推导
+permission: {}                        // 同 true
+permission: 'billing.points.adjust'   // 显式单 key
 permission: { key: 'billing.points.adjust' }
-permission: { anyOf: ['billing.points.adjust', 'billing.points.batchAdjust'] }
-permission: { allOf: ['billing.orders.read', 'billing.orders.refund'] }
+permission: { anyOf: ['a', 'b'] }     // 少见：满足任一
+permission: { allOf: ['a', 'b'] }     // 少见：必须全有
 ```
 
-### 与 @vafast/auth-middleware 组合
+### 可选缓存
 
 ```typescript
-import { authWithApp } from '@vafast/auth-middleware'
-import {
-  requirePermission,
-  createLocalsResolver,
-  defineRoles,
-  createCachedResolver,
-} from '@vafast/permission'
-
-const roles = defineRoles({
-  owner: ['*'],
-  admin: ['billing.*'],
-  member: ['billing.points.read'],
-})
-
-// 业务侧先把 orgRole 写入 locals，或在 mapLocals 里调自己的 auth API
-const resolve = createCachedResolver(
-  createLocalsResolver({
-    getRole: (locals) => locals.orgRole as string | undefined,
-    roles,
-  }),
-  {
-    cacheKey: (req) => {
-      const locals = (req as unknown as { __locals?: { userInfo?: { id?: string }; app?: { id?: string } } }).__locals
-      const uid = locals?.userInfo?.id
-      const appId = locals?.app?.id
-      return uid && appId ? `${uid}:${appId}` : null
-    },
+createPermissionMiddleware({
+  roles,
+  getRole,
+  cache: {
+    cacheKey: cacheKeyFromUserAndApp, // userId:appId
     ttlMs: 60_000,
   },
-)
-
-defineRoute({
-  method: 'POST',
-  path: '/points/adjust',
-  middleware: [
-    authWithApp,
-    // 此处应先有一步写入 orgRole；亦可用 createRoleResolver 直接打 auth-server
-    requirePermission('billing.points.adjust', { resolve }),
-  ],
-  handler: () => ({ ok: true }),
 })
 ```
+
+不传 `cache` = 不缓存。
 
 ### 管理端级联目录
 
 ```typescript
 import { getPermissionCatalog, buildPermissionTree } from '@vafast/permission'
 
-// 从已注册路由收集
-const catalog = getPermissionCatalog()
-
-// 或纯 key 列表
+const catalog = getPermissionCatalog('/billingRestfulApi')
 const tree = buildPermissionTree([
   'billing.points.adjust',
   'billing.points.read',
@@ -183,25 +144,22 @@ const tree = buildPermissionTree([
 
 | 导出 | 说明 |
 |------|------|
-| `createPermissionMiddleware({ roles, getRole, pathPrefix?, cache? })` | **推荐**：一步创建；`cache` 可选，默认不缓存 |
-| `cacheKeyFromUserAndApp` | 常用 cacheKey：`userId:appId` |
-| `permission(options)` | 底层全局中间件（自带 resolve 时用） |
-| `requirePermission(req, options)` | 路由级中间件（显式 key） |
+| `createPermissionMiddleware({ roles, getRole, pathPrefix?, cache? })` | **推荐**：业务封装入口 |
+| `cacheKeyFromUserAndApp` | 常用 cacheKey |
 | `defineRoles` / `resolveRoleGrants` / `mergeGrants` | 角色权限包 |
-| `createStaticResolver` / `createRoleResolver` / `createLocalsResolver` | 解析器工厂 |
-| `createCachedResolver` / `withResolverCache` | 缓存包装 |
-| `matchPermission` / `hasPermission` / `checkRequirement` | 纯函数匹配 |
-| `generatePermissionKey` / `resolvePermissionConfig` | 路径推导 |
+| `permission` / `requirePermission` | 底层 API（多数情况不必直接用） |
+| `createRoleResolver` / `createLocalsResolver` / `createStaticResolver` | 底层 Resolver |
+| `createCachedResolver` | 底层缓存（优先用 `cache:` 选项） |
+| `matchPermission` / `checkRequirement` / `generatePermissionKey` | 纯函数 |
 | `getPermissionCatalog` / `buildPermissionTree` | 目录 / 级联树 |
 | `PermissionRouteExtensions` | `withContext` 类型扩展 |
 
 ## 注意事项
 
-- 本包做**授权**，不做登录；请先挂认证中间件。
-- 推荐 `permission: true`；路径会变但角色表要稳定时再写显式 `key`。
-- 通配只支持 grant 侧的 `*` 与 `prefix.*`（与 webhook 订阅通配一致）。
-- 全局 `permission()` 依赖 Server 初始化后的 RouteRegistry；未就绪时放行。
-- 不绑定任何云厂商或 Ones 组织模型；组织角色只是 Resolver 的一种实现。
+- 授权 ≠ 认证：先挂 `authWithApp`（或等价），再挂 `orgPermission`。
+- 推荐 `permission: true`；改路径会同步改 key（与 webhook 一样，正常）。
+- 通配只支持 grant 侧的 `*` / `prefix.*`。
+- 不绑定任何云厂商或 Ones 组织模型；`getRole` 由业务实现。
 
 ## 相关链接
 
