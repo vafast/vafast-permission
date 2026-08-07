@@ -1,6 +1,6 @@
 {
   "name": "@vafast/permission",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Declarative permission middleware for Vafast - route-level RBAC with pluggable resolvers",
   "type": "module",
   "author": {
