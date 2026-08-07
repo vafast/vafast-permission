@@ -1,5 +1,9 @@
 import { filterRoutes } from 'vafast'
-import { normalizeRequirement, parsePermissionConfig } from './match.js'
+import {
+  normalizeRequirement,
+  resolvePermissionConfig,
+  stripPathPrefix,
+} from './match.js'
 import type {
   PermissionDefinition,
   PermissionTreeNode,
@@ -13,7 +17,7 @@ function extractCategory(path: string): string {
 /**
  * 收集所有声明了 permission 的路由（扁平列表，按 key 展开）
  *
- * 一条路由若为 anyOf/allOf，会展开为多条定义（共享 name/path）。
+ * `permission: true` 会按 pathPrefix 推导 key。
  */
 export function getAllPermissionDefinitions(
   pathPrefix = '',
@@ -28,16 +32,13 @@ export function getAllPermissionDefinitions(
   const result: PermissionDefinition[] = []
 
   for (const route of routes) {
-    const requirement = parsePermissionConfig(route.permission)
+    const path = typeof route.path === 'string' ? route.path : ''
+    const pathForKey = stripPathPrefix(path, pathPrefix)
+    const requirement = resolvePermissionConfig(route.permission, pathForKey)
     if (!requirement) continue
 
     const { keys } = normalizeRequirement(requirement)
-    const path = typeof route.path === 'string' ? route.path : ''
-    let categoryPath = path
-    if (pathPrefix && categoryPath.startsWith(pathPrefix)) {
-      categoryPath = categoryPath.slice(pathPrefix.length) || '/'
-    }
-    const category = extractCategory(categoryPath)
+    const category = extractCategory(pathForKey)
 
     for (const key of keys) {
       result.push({
@@ -72,9 +73,6 @@ export function getPermissionsByCategory(
 
 /**
  * 从权限 key 列表构建级联树（角色授权 UI）
- *
- * @example
- * buildPermissionTree(['billing.points.adjust', 'billing.points.read', 'users.invite'])
  */
 export function buildPermissionTree(
   keys: readonly string[],

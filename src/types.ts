@@ -12,24 +12,40 @@ export type PermissionRequirement =
   | { readonly allOf: readonly string[] }
 
 /**
- * 路由上的 permission 声明（与 PermissionRequirement 同形）
+ * 路由 permission 详细配置（对齐 webhook 的 options 对象）
+ *
+ * - 省略 `key` 且无 anyOf/allOf → 从路径推导（同 `permission: true`）
+ * - `key` → 显式单权限（路径变更时保持稳定）
  */
-export type PermissionConfig = PermissionRequirement
+export interface PermissionConfigOptions {
+  /** 显式权限 key；不传则从路径自动生成 */
+  readonly key?: string
+  /** 满足任一即可 */
+  readonly anyOf?: readonly string[]
+  /** 必须全部满足 */
+  readonly allOf?: readonly string[]
+}
+
+/**
+ * 路由上的 permission 声明（对齐 webhook）
+ *
+ * @example
+ * permission: true
+ * permission: 'billing.points.adjust'
+ * permission: { key: 'billing.points.adjust' }
+ * permission: { anyOf: ['a', 'b'] }
+ */
+export type PermissionConfig = true | string | PermissionConfigOptions
 
 /**
  * 路由扩展：声明本路由需要的权限
  *
  * @example
  * ```ts
- * import { withContext } from 'vafast'
- * import type { PermissionRouteExtensions } from '@vafast/permission'
- *
- * const defineRoute = withContext<MyContext, PermissionRouteExtensions>()
- *
  * defineRoute({
  *   method: 'POST',
- *   path: '/points/adjust',
- *   permission: 'billing.points.adjust',
+ *   path: '/billing/points/adjust',
+ *   permission: true, // → billing.points.adjust
  *   handler: ...
  * })
  * ```

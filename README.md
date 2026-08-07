@@ -39,6 +39,23 @@ resolve(req) → { grants, role? } | null
 | `permission({ resolve })` + 路由字段 `permission` | 全局，像 webhook |
 | `requirePermission('a.b', { resolve })` | 单路由显式声明 |
 
+### 与 webhook 对齐：`permission: true`
+
+默认**从路径推导** key（规则同 webhook eventKey）：
+
+| 路径 | pathPrefix | 自动 key |
+|------|------------|----------|
+| `/billing/points/adjust` | （无） | `billing.points.adjust` |
+| `/restfulApi/auth/signIn` | `/restfulApi` | `auth.signIn` |
+
+```typescript
+permission: true                    // 推荐：跟路径走
+permission: {}                      // 同 true
+permission: 'billing.points.adjust' // 显式（改路径也不想动角色表时）
+permission: { key: '...' }          // 同上
+permission: { anyOf: ['a', 'b'] }   // 组合仍手写
+```
+
 ## 安装
 
 ```bash
@@ -72,13 +89,14 @@ const routes = defineRoutes([
     method: 'POST',
     path: '/billing/points/adjust',
     name: '调整积分',
-    permission: 'billing.points.adjust',
+    permission: true, // → billing.points.adjust
     handler: () => ({ ok: true }),
   }),
 ])
 
 const server = new Server(routes)
 server.use(permission({ resolve }))
+// 若路由带统一前缀：permission({ resolve, pathPrefix: '/restfulApi' })
 serve({ fetch: server.fetch, port: 3000 })
 ```
 
@@ -87,7 +105,9 @@ serve({ fetch: server.fetch, port: 3000 })
 ### 路由字段
 
 ```typescript
+permission: true
 permission: 'billing.points.adjust'
+permission: { key: 'billing.points.adjust' }
 permission: { anyOf: ['billing.points.adjust', 'billing.points.batchAdjust'] }
 permission: { allOf: ['billing.orders.read', 'billing.orders.refund'] }
 ```
@@ -158,18 +178,20 @@ const tree = buildPermissionTree([
 
 | 导出 | 说明 |
 |------|------|
-| `permission(options)` | 全局中间件，读路由 `permission` |
-| `requirePermission(req, options)` | 路由级中间件 |
+| `permission(options)` | 全局中间件，读路由 `permission`；支持 `pathPrefix` |
+| `requirePermission(req, options)` | 路由级中间件（显式 key） |
 | `defineRoles` / `resolveRoleGrants` / `mergeGrants` | 角色权限包 |
 | `createStaticResolver` / `createRoleResolver` / `createLocalsResolver` | 解析器工厂 |
 | `createCachedResolver` / `withResolverCache` | 缓存包装 |
 | `matchPermission` / `hasPermission` / `checkRequirement` | 纯函数匹配 |
+| `generatePermissionKey` / `resolvePermissionConfig` | 路径推导 |
 | `getPermissionCatalog` / `buildPermissionTree` | 目录 / 级联树 |
 | `PermissionRouteExtensions` | `withContext` 类型扩展 |
 
 ## 注意事项
 
 - 本包做**授权**，不做登录；请先挂认证中间件。
+- 推荐 `permission: true`；路径会变但角色表要稳定时再写显式 `key`。
 - 通配只支持 grant 侧的 `*` 与 `prefix.*`（与 webhook 订阅通配一致）。
 - 全局 `permission()` 依赖 Server 初始化后的 RouteRegistry；未就绪时放行。
 - 不绑定任何云厂商或 Ones 组织模型；组织角色只是 Resolver 的一种实现。

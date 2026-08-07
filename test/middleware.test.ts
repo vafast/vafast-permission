@@ -138,6 +138,27 @@ describe('permission() 全局中间件', () => {
     })
   })
 
+  it('permission: true 从路径推导', async () => {
+    getRoute.mockReturnValue({
+      method: 'POST',
+      path: '/restfulApi/billing/points/adjust',
+      permission: true,
+    })
+    const mw = permission({
+      resolve: createStaticResolver({ grants: ['billing.*'] }),
+      pathPrefix: '/restfulApi',
+    })
+    const next = vi.fn().mockResolvedValue(new Response('ok'))
+    await mw(req('http://localhost/restfulApi/billing/points/adjust'), next)
+    expect(next).toHaveBeenCalledWith({
+      permission: {
+        grants: ['billing.*'],
+        role: undefined,
+        required: 'billing.points.adjust',
+      },
+    })
+  })
+
   it('registry 未就绪时放行', async () => {
     getRoute.mockImplementation(() => {
       throw new Error('RouteRegistry not initialized')

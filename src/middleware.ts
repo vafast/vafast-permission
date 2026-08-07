@@ -2,7 +2,8 @@ import { defineMiddleware, getRoute } from 'vafast'
 import {
   checkRequirement,
   normalizeRequirement,
-  parsePermissionConfig,
+  resolvePermissionConfig,
+  stripPathPrefix,
 } from './match.js'
 import { toResolver } from './resolve.js'
 import type {
@@ -103,15 +104,10 @@ async function authorize(
  *
  * @example
  * ```ts
- * defineRoute({
- *   method: 'POST',
- *   path: '/points/adjust',
- *   middleware: [
- *     authWithApp,
- *     requirePermission('billing.points.adjust', { resolve }),
- *   ],
- *   handler: ...
- * })
+ * middleware: [
+ *   authWithApp,
+ *   requirePermission('billing.points.adjust', { resolve }),
+ * ]
  * ```
  */
 export function requirePermission(
@@ -135,8 +131,10 @@ export function requirePermission(
 
 export interface PermissionMiddlewareOptions extends RequirePermissionOptions {
   /**
-   * 从路由 registry 读取 permission 字段时使用的 path 前缀剥离（与 webhook.pathPrefix 同类）
-   * 一般不需要；仅当 getRoute 的 path 与 req.pathname 不一致时使用。
+   * 生成 permission key 时剥离的 API 前缀（与 webhook.pathPrefix 同类）
+   *
+   * `/restfulApi/billing/points/adjust` + `pathPrefix: '/restfulApi'`
+   * → `billing.points.adjust`
    */
   pathPrefix?: string
 }
@@ -144,16 +142,16 @@ export interface PermissionMiddlewareOptions extends RequirePermissionOptions {
 /**
  * 全局权限中间件：读取路由上的 `permission` 声明
  *
- * 未声明 `permission` 的路由直接放行。
+ * 未声明则放行。`permission: true` 时从路径自动生成 key。
  *
  * @example
  * ```ts
- * server.use(permission({ resolve }))
+ * server.use(permission({ resolve, pathPrefix: '/restfulApi' }))
  *
  * defineRoute({
  *   method: 'POST',
- *   path: '/points/adjust',
- *   permission: 'billing.points.adjust',
+ *   path: '/restfulApi/billing/points/adjust',
+ *   permission: true, // → billing.points.adjust
  *   handler: ...
  * })
  * ```
@@ -163,22 +161,23 @@ export function permission(options: PermissionMiddlewareOptions) {
 
   return defineMiddleware<PermissionContext>(async (req, next) => {
     const url = new URL(req.url)
-    let path = url.pathname
-    if (pathPrefix && path.startsWith(pathPrefix)) {
-      path = path.slice(pathPrefix.length) || '/'
-    }
+    const pathname = url.pathname
+    const pathForKey = stripPathPrefix(pathname, pathPrefix)
 
     let routePermission: unknown
     try {
-      const route = getRoute(req.method, url.pathname)
-        ?? getRoute(req.method, path)
+      const route = getRoute(req.method, pathname)
+        ?? getRoute(req.method, pathForKey)
       routePermission = route?.permission
     } catch {
-      // Server / registry 未就绪时放行，避免开发期误伤
       return next()
     }
 
-    const requirement = parsePermissionConfig(routePermission)
+    if (routePermission === undefined || routePermission === false) {
+      return next()
+    }
+
+    const requirement = resolvePermissionConfig(routePermission, pathForKey)
     if (!requirement) {
       return next()
     }

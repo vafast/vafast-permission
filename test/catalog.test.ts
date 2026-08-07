@@ -45,18 +45,18 @@ describe('getAllPermissionDefinitions / catalog', () => {
     filterRoutes.mockReset()
   })
 
-  it('展开路由 permission', () => {
+  it('展开路由 permission（含 true 推导）', () => {
     filterRoutes.mockReturnValue([
       {
         method: 'POST',
-        path: '/billing/points/adjust',
+        path: '/restfulApi/billing/points/adjust',
         name: '调整积分',
         description: '管理员调整',
-        permission: 'billing.points.adjust',
+        permission: true,
       },
       {
         method: 'POST',
-        path: '/billing/points/batch',
+        path: '/restfulApi/billing/points/batch',
         name: '批量调整',
         permission: {
           anyOf: ['billing.points.adjust', 'billing.points.batchAdjust'],
@@ -64,7 +64,7 @@ describe('getAllPermissionDefinitions / catalog', () => {
       },
     ])
 
-    const defs = getAllPermissionDefinitions()
+    const defs = getAllPermissionDefinitions('/restfulApi')
     expect(defs).toHaveLength(3)
     expect(defs[0]).toMatchObject({
       key: 'billing.points.adjust',
@@ -73,10 +73,10 @@ describe('getAllPermissionDefinitions / catalog', () => {
       method: 'POST',
     })
 
-    const byCat = getPermissionsByCategory()
+    const byCat = getPermissionsByCategory('/restfulApi')
     expect(Object.keys(byCat)).toEqual(['billing'])
 
-    const catalog = getPermissionCatalog()
+    const catalog = getPermissionCatalog('/restfulApi')
     expect(catalog[0]!.key).toBe('billing')
     expect(catalog[0]!.children[0]!.key).toBe('points')
   })

@@ -7,6 +7,9 @@ import {
   checkRequirement,
   normalizeRequirement,
   parsePermissionConfig,
+  generatePermissionKey,
+  stripPathPrefix,
+  resolvePermissionConfig,
 } from '../src/match'
 
 describe('matchPermission', () => {
@@ -83,13 +86,50 @@ describe('normalizeRequirement / parsePermissionConfig', () => {
     expect(normalizeRequirement({ allOf: ['a'] })).toEqual({ mode: 'allOf', keys: ['a'] })
   })
 
-  it('parse', () => {
+  it('parse（无路径，不能处理 true）', () => {
     expect(parsePermissionConfig('billing.points.adjust')).toBe('billing.points.adjust')
     expect(parsePermissionConfig({ anyOf: ['a', 'b'] })).toEqual({ anyOf: ['a', 'b'] })
     expect(parsePermissionConfig({ allOf: ['a'] })).toEqual({ allOf: ['a'] })
+    expect(parsePermissionConfig({ key: 'a.b' })).toBe('a.b')
+    expect(parsePermissionConfig(true)).toBeNull()
     expect(parsePermissionConfig('')).toBeNull()
     expect(parsePermissionConfig(null)).toBeNull()
     expect(parsePermissionConfig({ anyOf: [1] })).toBeNull()
     expect(parsePermissionConfig({})).toBeNull()
+  })
+})
+
+describe('generatePermissionKey / resolvePermissionConfig', () => {
+  it('路径推导与 webhook 同规则', () => {
+    expect(generatePermissionKey('/billing/points/adjust')).toBe('billing.points.adjust')
+    expect(generatePermissionKey('/auth/signIn')).toBe('auth.signIn')
+    expect(generatePermissionKey('/health')).toBe('health')
+    expect(generatePermissionKey('/')).toBe('unknown')
+  })
+
+  it('stripPathPrefix', () => {
+    expect(stripPathPrefix('/restfulApi/billing/points/adjust', '/restfulApi')).toBe(
+      '/billing/points/adjust',
+    )
+    expect(stripPathPrefix('/billing/points', '')).toBe('/billing/points')
+  })
+
+  it('true / {} 从路径推导', () => {
+    expect(resolvePermissionConfig(true, '/billing/points/adjust')).toBe(
+      'billing.points.adjust',
+    )
+    expect(resolvePermissionConfig({}, '/billing/points/adjust')).toBe(
+      'billing.points.adjust',
+    )
+  })
+
+  it('显式覆盖', () => {
+    expect(resolvePermissionConfig('custom.key', '/billing/points/adjust')).toBe('custom.key')
+    expect(
+      resolvePermissionConfig({ key: 'billing.points.adjust' }, '/other/path'),
+    ).toBe('billing.points.adjust')
+    expect(
+      resolvePermissionConfig({ anyOf: ['a', 'b'] }, '/x'),
+    ).toEqual({ anyOf: ['a', 'b'] })
   })
 })

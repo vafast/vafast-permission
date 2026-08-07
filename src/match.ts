@@ -85,23 +85,101 @@ export function checkRequirement(
 }
 
 /**
- * 从路由扩展值解析 PermissionRequirement；非法则返回 null
+ * 从路径生成 permission key（与 webhook generateEventKey 同规则）
+ *
+ * `/billing/points/adjust` → `billing.points.adjust`
+ * `/health` → `health`
+ */
+export function generatePermissionKey(path: string): string {
+  const segments = path.split('/').filter(Boolean)
+  if (segments.length === 0) return 'unknown'
+  if (segments.length === 1) return segments[0]!
+  return `${segments[0]}.${segments.slice(1).join('.')}`
+}
+
+/**
+ * 去掉 pathPrefix 后再用于 key 生成
+ */
+export function stripPathPrefix(path: string, pathPrefix = ''): string {
+  if (!pathPrefix) return path
+  if (path.startsWith(pathPrefix)) {
+    return path.slice(pathPrefix.length) || '/'
+  }
+  return path
+}
+
+/**
+ * 将路由上的 permission 声明解析为可校验的 PermissionRequirement
+ *
+ * | 声明 | 结果 |
+ * |------|------|
+ * | `true` / `{}` | 从路径推导 |
+ * | `'a.b'` | 显式单 key |
+ * | `{ key: 'a.b' }` | 显式单 key |
+ * | `{ anyOf }` / `{ allOf }` | 组合 |
+ *
+ * @param pathForKey 已去掉 pathPrefix 的路径（用于推导）
+ */
+export function resolvePermissionConfig(
+  value: unknown,
+  pathForKey: string,
+): PermissionRequirement | null {
+  if (value === true) {
+    return generatePermissionKey(pathForKey)
+  }
+
+  if (typeof value === 'string' && value.length > 0) {
+    return value
+  }
+
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+
+  const obj = value as Record<string, unknown>
+
+  if ('anyOf' in obj) {
+    if (Array.isArray(obj.anyOf) && obj.anyOf.every((k) => typeof k === 'string')) {
+      return { anyOf: obj.anyOf as string[] }
+    }
+    return null
+  }
+
+  if ('allOf' in obj) {
+    if (Array.isArray(obj.allOf) && obj.allOf.every((k) => typeof k === 'string')) {
+      return { allOf: obj.allOf as string[] }
+    }
+    return null
+  }
+
+  if (typeof obj.key === 'string') {
+    return obj.key.length > 0 ? obj.key : null
+  }
+
+  // `{}` 或未给 key → 与 webhook: {} 一样，启用并从路径推导
+  return generatePermissionKey(pathForKey)
+}
+
+/**
+ * 无路径上下文时解析（无法处理 `true` / `{}` 推导）
+ * 目录或测试若已有 path，请用 resolvePermissionConfig
  */
 export function parsePermissionConfig(
   value: unknown,
 ): PermissionRequirement | null {
-  if (typeof value === 'string' && value.length > 0) {
-    return value
-  }
-  if (!value || typeof value !== 'object') {
-    return null
-  }
+  if (value === true) return null
+  if (typeof value === 'string' && value.length > 0) return value
+  if (!value || typeof value !== 'object') return null
+
   const obj = value as Record<string, unknown>
   if (Array.isArray(obj.anyOf) && obj.anyOf.every((k) => typeof k === 'string')) {
     return { anyOf: obj.anyOf as string[] }
   }
   if (Array.isArray(obj.allOf) && obj.allOf.every((k) => typeof k === 'string')) {
     return { allOf: obj.allOf as string[] }
+  }
+  if (typeof obj.key === 'string' && obj.key.length > 0) {
+    return obj.key
   }
   return null
 }

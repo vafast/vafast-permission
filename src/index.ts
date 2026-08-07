@@ -8,6 +8,7 @@
 export type {
   PermissionRequirement,
   PermissionConfig,
+  PermissionConfigOptions,
   PermissionRouteExtensions,
   PermissionSubject,
   PermissionResolver,
@@ -24,6 +25,9 @@ export {
   hasAllPermissions,
   normalizeRequirement,
   checkRequirement,
+  generatePermissionKey,
+  stripPathPrefix,
+  resolvePermissionConfig,
   parsePermissionConfig,
 } from './match.js'
 
