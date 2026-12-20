@@ -9,7 +9,7 @@ import {
 const filterRoutes = vi.fn()
 
 vi.mock('vafast', () => ({
-  filterRoutes: (...args: unknown[]) => filterRoutes(...args),
+  getRouteRegistry: () => ({ filter: filterRoutes }),
 }))
 
 describe('buildPermissionTree', () => {

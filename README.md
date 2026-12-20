@@ -175,3 +175,9 @@ const tree = buildPermissionTree([
 ## License
 
 MIT
+
+## 路由归属和升级顺序
+
+先升级到支持 `getRouteRegistry(req).resolve(method, path)` 的核心。带参数的路径与额外斜杠使用实际匹配的路由声明。动态路由建议显式配置稳定的权限 key。无权限声明仍然放行，注册表不可用或请求归属不明确时会抛错并终止授权。每次请求应使用独立的 Request。
+
+Web 环境下用 `getPermissionCatalog('', req)` 或 `getAllPermissionDefinitions('', req)` 显式选择当前服务。Node 和 Bun 的已有调用方式保留。

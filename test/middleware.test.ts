@@ -13,7 +13,7 @@ const getRoute = vi.fn()
 
 vi.mock('vafast', () => ({
   defineMiddleware: vi.fn((fn) => fn),
-  getRoute: (...args: unknown[]) => getRoute(...args),
+  getRouteRegistry: () => ({ resolve: getRoute }),
 }))
 
 function req(url = 'http://localhost/points/adjust', locals?: Record<string, unknown>) {
@@ -164,14 +164,14 @@ describe('permission() 全局中间件', () => {
     })
   })
 
-  it('registry 未就绪时放行', async () => {
+  it('registry 查询失败时不能跳过授权', async () => {
     getRoute.mockImplementation(() => {
       throw new Error('RouteRegistry not initialized')
     })
     const mw = permission({ resolve: () => null })
     const next = vi.fn().mockResolvedValue(new Response('ok'))
-    await mw(req(), next)
-    expect(next).toHaveBeenCalled()
+    await expect(mw(req(), next)).rejects.toThrow('RouteRegistry not initialized')
+    expect(next).not.toHaveBeenCalled()
   })
 })
 

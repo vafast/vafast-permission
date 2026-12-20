@@ -1,4 +1,4 @@
-import { filterRoutes } from 'vafast'
+import { getRouteRegistry } from 'vafast'
 import {
   normalizeRequirement,
   resolvePermissionConfig,
@@ -21,10 +21,11 @@ function extractCategory(path: string): string {
  */
 export function getAllPermissionDefinitions(
   pathPrefix = '',
+  request?: Request,
 ): PermissionDefinition[] {
   let routes: Array<Record<string, unknown>>
   try {
-    routes = filterRoutes('permission') as Array<Record<string, unknown>>
+    routes = getRouteRegistry(request).filter('permission') as Array<Record<string, unknown>>
   } catch {
     return []
   }
@@ -61,8 +62,9 @@ export function getAllPermissionDefinitions(
  */
 export function getPermissionsByCategory(
   pathPrefix = '',
+  request?: Request,
 ): Record<string, PermissionDefinition[]> {
-  const all = getAllPermissionDefinitions(pathPrefix)
+  const all = getAllPermissionDefinitions(pathPrefix, request)
   const map: Record<string, PermissionDefinition[]> = {}
   for (const item of all) {
     if (!map[item.category]) map[item.category] = []
@@ -161,8 +163,8 @@ export function buildPermissionTree(
 /**
  * 从路由 registry 构建权限级联树
  */
-export function getPermissionCatalog(pathPrefix = ''): PermissionTreeNode[] {
-  const defs = getAllPermissionDefinitions(pathPrefix)
+export function getPermissionCatalog(pathPrefix = '', request?: Request): PermissionTreeNode[] {
+  const defs = getAllPermissionDefinitions(pathPrefix, request)
   const keys = [...new Set(defs.map((d) => d.key))]
   return buildPermissionTree(keys, defs)
 }

@@ -1,4 +1,4 @@
-import { defineMiddleware, getRoute } from 'vafast'
+import { defineMiddleware, getRouteRegistry } from 'vafast'
 import {
   checkRequirement,
   normalizeRequirement,
@@ -160,14 +160,13 @@ export function permission(options: PermissionMiddlewareOptions) {
     const pathname = url.pathname
     const pathForKey = stripPathPrefix(pathname, pathPrefix)
 
-    let routePermission: unknown
-    try {
-      const route = getRoute(req.method, pathname)
-        ?? getRoute(req.method, pathForKey)
-      routePermission = route?.permission
-    } catch {
-      return next()
-    }
+    // Do not authorize against another app or continue on a registry failure.
+    const registry = getRouteRegistry(req)
+    const lookup = (path: string) => registry.resolve
+      ? registry.resolve(req.method, path)
+      : registry.get(req.method, path)
+    const route = lookup(pathname) ?? (pathForKey !== pathname ? lookup(pathForKey) : undefined)
+    const routePermission = route?.permission
 
     if (routePermission === undefined || routePermission === false) {
       return next()
